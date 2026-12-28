@@ -1,0 +1,150 @@
+import random
+
+# База товаров: (название, реальная цена в рублях)
+ITEMS = [
+    ("батон хлеба", 45),
+    ("литр молока", 85),
+    ("десяток яиц", 120),
+    ("килограмм картошки", 40),
+    ("пачка макарон", 70),
+    ("бутылка подсолнечного масла", 130),
+    ("килограмм сахара", 80),
+    ("плитка шоколада", 90),
+    ("чашка кофе в кафе", 180),
+    ("пицца Маргарита", 550),
+    ("билет в кино", 400),
+    ("проезд в метро", 65),
+    ("литр бензина", 55),
+    ("пачка сигарет", 180),
+    ("килограмм бананов", 110),
+    ("литр апельсинового сока", 150),
+    ("пачка пельменей", 250),
+    ("бутылка воды 0.5л", 35),
+    ("коробка конфет", 350),
+    ("килограмм сыра", 600),
+]
+
+HELP_TEXT = (
+    "Я загадываю товар, а ты угадываешь его цену. "
+    "Назови число в рублях. Чтобы пропустить товар, скажи «пропустить». "
+    "Чтобы закончить, скажи «хватит»."
+)
+
+def handler(event, context):
+    session = event["session"]
+    utterance = event["request"]["original_utterance"].lower().strip()
+    version = event["version"]
+
+    # --- Новая сессия ---
+    if session["new"]:
+        item, price = random.choice(ITEMS)
+        return make_response(
+            version, session,
+            f"Игра «Угадай цену»! Сколько стоит {item}? Назови число в рублях.",
+            state={"item": item, "price": price, "score": 0, "round": 1},
+            end=False
+        )
+
+    state = event.get("state", {}).get("session", {})
+    item = state.get("item")
+    price = state.get("price")
+    score = state.get("score", 0)
+    round_num = state.get("round", 1)
+
+    # --- Служебные команды ---
+    if utterance in ("помощь", "help", "что ты умеешь", "что ты умеешь делать"):
+        return make_response(version, session, HELP_TEXT, state=state, end=False)
+
+    if utterance in ("хватит", "стоп", "выйти", "закончить"):
+        return make_response(
+            version, session,
+            f"Игра окончена. Ты набрал {score} очков за {round_num - 1} раундов. До встречи!",
+            state=state, end=True
+        )
+
+    if utterance in ("пропустить", "не знаю", "пропуск"):
+        return next_item(version, session, score, round_num, price,
+                         prefix=f"Правильная цена — {price} рублей. ")
+
+    # --- Попытка разобрать число ---
+    guess = parse_number(utterance)
+    if guess is None:
+        return make_response(
+            version, session,
+            f"Я не поняла число. Сколько стоит {item}? Назови число в рублях или скажи «пропустить».",
+            state=state, end=False
+        )
+
+    diff = abs(guess - price)
+    if diff == 0:
+        points = 10
+        text = f"Точно в цель! {item} стоит {price} рублей. +10 очков. "
+    elif diff <= 10:
+        points = 5
+        text = f"Почти! {item} стоит {price} рублей, ты ошибся на {diff} рублей. +5 очков. "
+    elif diff <= 50:
+        points = 2
+        text = f"Недалеко. {item} стоит {price} рублей, разница {diff} рублей. +2 очка. "
+    else:
+        points = 0
+        text = f"Мимо. {item} стоит {price} рублей, разница {diff} рублей. "
+
+    new_score = score + points
+    return next_item(version, session, new_score, round_num, price, prefix=text)
+
+
+def next_item(version, session, score, round_num, _price, prefix):
+    item, price = random.choice(ITEMS)
+    text = (
+        f"{prefix}"
+        f"Счёт: {score}. Раунд {round_num + 1}. "
+        f"Сколько стоит {item}?"
+    )
+    return make_response(
+        version, session, text,
+        state={"item": item, "price": price, "score": score, "round": round_num + 1},
+        end=False
+    )
+
+
+def parse_number(text):
+    """Разбирает число из реплики: цифры или простые словесные формы."""
+    words = {
+        "ноль": 0, "один": 1, "одна": 1, "два": 2, "две": 2, "три": 3,
+        "четыре": 4, "пять": 5, "шесть": 6, "семь": 7, "восемь": 8,
+        "девять": 9, "десять": 10, "двадцать": 20, "тридцать": 30,
+        "сорок": 40, "пятьдесят": 50, "шестьдесят": 60, "семьдесят": 70,
+        "восемьдесят": 80, "девяносто": 90, "сто": 100,
+        "двести": 200, "триста": 300, "четыреста": 400, "пятьсот": 500,
+        "шестьсот": 600, "семьсот": 700, "восемьсот": 800, "девятьсот": 900,
+        "тысяча": 1000,
+    }
+    # Сначала цифры
+    digits = "".join(ch for ch in text if ch.isdigit())
+    if digits:
+        try:
+            return int(digits)
+        except ValueError:
+            pass
+    # Потом слова
+    total = 0
+    found = False
+    for w in text.replace("-", " ").split():
+        if w in words:
+            total += words[w]
+            found = True
+    return total if found else None
+
+
+def make_response(version, session, text, state=None, end=False):
+    resp = {
+        "version": version,
+        "session": session,
+        "response": {
+            "text": text,
+            "end_session": end,
+        },
+    }
+    if state is not None:
+        resp["session_state"] = state
+    return resp
