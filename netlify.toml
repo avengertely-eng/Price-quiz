@@ -1,0 +1,6 @@
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+# This repository has no framework, dependencies or build step, so there is no
+# build command. Netlify publishes the repository root as it is.
+[build]
+  publish = "."
